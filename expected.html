@@ -1,0 +1,1114 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QR encoder</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 9'%3E%3Cpath fill='%23fff' d='M0 0h9v9H0z'/%3E%3Cpath d='M1 1h7v7H1zM2 2v5h5V2zM3 3h3v3H3z' fill-rule='evenodd'/%3E%3C/svg%3E">
+<style>
+  :root {
+    color-scheme: light;
+    --paper: #f7f7f4;
+    --surface: #fff;
+    --ink: #191b1a;
+    --muted: #5c605d;
+    --line: #d8dad4;
+    --control: #868b86; /* control borders need 3:1 against the paper */
+    --accent: #1d6b4f;
+    --error: #a1301c;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body {
+    margin: 0;
+    background: var(--paper);
+    color: var(--ink);
+    font: 16px/24px system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  }
+  main { max-width: 1104px; margin: 0 auto; padding: 64px 32px 96px; }
+  h1, h2, h3, p, dl, dd, ol, ul { margin: 0; padding: 0; }
+  ol, ul { list-style: none; }
+  h1 { font-size: 40px; line-height: 48px; font-weight: 600; letter-spacing: -0.02em; }
+  h2 { font-size: 24px; line-height: 32px; font-weight: 600; letter-spacing: -0.01em; }
+  h3 { font-size: 16px; line-height: 24px; font-weight: 600; }
+  .note { color: var(--muted); font-size: 14px; }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  /* Input on the left, symbol on the right */
+  .workbench { display: grid; grid-template-columns: minmax(0, 1fr) 440px; gap: 64px; }
+  .intro { margin-top: 8px; color: var(--muted); max-width: 44ch; }
+  .field { margin: 32px 0 0; padding: 0; border: 0; min-width: 0; }
+  .field > label, legend { display: block; padding: 0; margin-bottom: 8px; font-weight: 600; }
+  textarea {
+    display: block; width: 100%; min-height: 104px; padding: 12px 16px; resize: vertical;
+    border: 1px solid var(--control); border-radius: 8px;
+    background: var(--surface); color: inherit; font: inherit;
+  }
+  textarea[aria-invalid="true"] { border-color: var(--error); }
+  .error { min-height: 24px; margin-top: 8px; color: var(--error); }
+  .field.level { margin-top: 8px; }
+  .choices { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .choice {
+    display: grid; grid-template-columns: 16px 1fr; column-gap: 12px; align-items: center;
+    padding: 12px 16px; border: 1px solid var(--control); border-radius: 8px;
+    background: var(--surface); cursor: pointer;
+  }
+  .choice:has(:checked) { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+  .choice:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .choice :focus-visible { outline: none; }
+  .choice .note { grid-column: 2; }
+  input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
+
+  .facts { font-variant-numeric: tabular-nums; }
+  .facts div {
+    display: flex; justify-content: space-between; gap: 16px;
+    padding: 8px 0 7px; border-bottom: 1px solid var(--line);
+  }
+  .facts dt { color: var(--muted); }
+  .workbench .facts { margin-top: 32px; border-top: 1px solid var(--line); }
+
+  .frame {
+    display: grid; place-items: center; aspect-ratio: 1; overflow: hidden;
+    border: 1px solid var(--line); border-radius: 8px; background: var(--surface);
+  }
+  canvas { display: block; image-rendering: pixelated; }
+  .actions { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 16px; }
+  .toggle { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+  button {
+    padding: 7px 16px; border: 1px solid var(--accent); border-radius: 8px;
+    background: var(--accent); color: #fff; font: inherit; font-weight: 600; white-space: nowrap; cursor: pointer;
+  }
+  button.quiet { background: transparent; color: var(--accent); }
+  @media (hover: hover) { button:hover { background: #15523c; color: #fff; } } /* touch screens keep :hover after a tap */
+  button:disabled { border-color: var(--line); background: var(--line); color: var(--muted); cursor: default; }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 16px; font-size: 14px; }
+  .legend li { display: flex; align-items: center; gap: 8px; }
+  .swatch { width: 24px; height: 12px; border: 1px solid; border-left-width: 12px; } /* dark half, light half */
+
+  /* Tear test: the symbol lies on a pale surface that shows through where paper is missing */
+  .tear { margin-top: 64px; padding-top: 32px; border-top: 1px solid var(--line); }
+  .tear .field { margin-top: 24px; }
+  .tear .facts { margin-top: 24px; }
+  .tear .note { min-height: 48px; margin: 8px 0 16px; max-width: 56ch; }
+  .tear .workbench { grid-template-rows: auto 1fr; row-gap: 0; }
+  .tear .frame { grid-column: 2; grid-row: 1 / 3; background: #ecede8; }
+  .tear canvas { cursor: crosshair; touch-action: pan-y; } /* a vertical swipe still scrolls the page */
+  input[type="range"] { display: block; width: 100%; height: 24px; }
+
+  /* Steps */
+  .steps { margin-top: 64px; padding-top: 32px; border-top: 1px solid var(--line); }
+  .steps ol.grid { display: grid; grid-template-columns: 1fr 440px; gap: 48px 64px; margin-top: 24px; }
+  .steps .note { margin-bottom: 16px; }
+  .codewords { max-width: 47ch; font: 14px/24px var(--mono); } /* 47ch = 16 bytes per line */
+  .codewords span { color: var(--muted); }
+  .scores { display: grid; grid-template-columns: repeat(8, 1fr); gap: 8px; max-width: 440px; }
+  .scores li {
+    display: flex; flex-direction: column; justify-content: flex-end; text-align: center;
+    font-size: 14px; font-variant-numeric: tabular-nums; color: var(--muted);
+  }
+  .scores i { display: block; background: #c3c7c1; border-radius: 2px 2px 0 0; }
+  .scores b { font-weight: inherit; border-top: 1px solid var(--control); }
+  .scores .chosen { color: var(--accent); font-weight: 600; }
+  .scores .chosen i { background: var(--accent); }
+  .steps .facts { border-top: 1px solid var(--line); }
+  .match, .mismatch { font-weight: 600; color: var(--accent); }
+  .mismatch { color: var(--error); }
+
+  /* Self-test */
+  details { margin-top: 64px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+  summary { padding: 16px 0; font-weight: 600; cursor: pointer; }
+  .run { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 8px 0 24px; }
+  .results li {
+    display: grid; grid-template-columns: 72px minmax(0, 5fr) minmax(0, 6fr); gap: 0 16px;
+    padding: 8px 0 7px; border-top: 1px solid var(--line);
+  }
+  .results b { font-weight: 600; }
+  .results .pass b { color: var(--accent); }
+  .results .fail b { color: var(--error); }
+
+  @media (max-width: 920px) {
+    main { padding: 32px 16px 64px; }
+    h1 { font-size: 32px; line-height: 40px; }
+    .workbench, .steps ol.grid { grid-template-columns: minmax(0, 1fr); gap: 40px; }
+    .symbol, .steps li { max-width: 440px; }
+    .tear .frame { grid-area: auto; width: 100%; margin-top: 24px; } /* above the slider, so the tear is in view */
+    .steps, .tear, details { margin-top: 48px; }
+  }
+  @media (max-width: 480px) {
+    .choices { gap: 8px; }
+    .choice { padding: 12px; column-gap: 8px; }
+    .codewords { max-width: 35ch; } /* 12 bytes per line */
+    .results li { grid-template-columns: 64px minmax(0, 1fr); }
+    .results .note { grid-column: 2; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <div class="workbench">
+    <section id="controls" aria-label="Input">
+      <h1>QR encoder</h1>
+      <p class="intro">Turns short text into a QR code and shows how it was built. Covers Versions 1&nbsp;to&nbsp;3.</p>
+
+      <div class="field">
+        <label for="text">Text</label>
+        <textarea id="text" spellcheck="false" autocomplete="off" aria-describedby="error">https://example.com/hello</textarea>
+        <p class="error" id="error" aria-live="polite"></p>
+      </div>
+
+      <fieldset class="field level">
+        <legend>Error correction</legend>
+        <div class="choices">
+          <label class="choice">
+            <input type="radio" name="level" value="L" autocomplete="off" checked> L, low
+            <span class="note">Up to 53 bytes</span>
+          </label>
+          <label class="choice">
+            <input type="radio" name="level" value="M" autocomplete="off"> M, medium
+            <span class="note">Up to 42 bytes</span>
+          </label>
+        </div>
+      </fieldset>
+
+      <dl class="facts">
+        <div><dt>Version</dt><dd id="fact-version"></dd></div>
+        <div><dt>Modules</dt><dd id="fact-size"></dd></div>
+        <div><dt>Text bytes</dt><dd id="fact-bytes"></dd></div>
+        <div><dt>Mask</dt><dd id="fact-mask"></dd></div>
+      </dl>
+    </section>
+
+    <section class="symbol" aria-label="Symbol">
+      <div class="frame" id="frame">
+        <canvas id="canvas" role="img"></canvas>
+        <p class="note" id="placeholder" hidden>No symbol to show</p>
+      </div>
+      <div class="actions">
+        <label class="toggle"><input type="checkbox" id="colour" autocomplete="off"> Colour by region</label>
+        <button type="button" id="download">Download PNG</button>
+      </div>
+      <ul class="legend" id="legend" hidden></ul>
+    </section>
+  </div>
+
+  <section class="tear" id="tear" aria-labelledby="tear-title">
+    <div class="workbench">
+      <div>
+        <h2 id="tear-title">Tear test</h2>
+        <p class="intro">Drag across the code to tear pieces off, then scan it with your phone.</p>
+      </div>
+      <div class="frame symbol" id="torn-frame"><canvas id="torn" role="img" aria-label="The same QR code, torn"></canvas></div>
+      <div>
+        <div class="field">
+          <label for="depth">Tear the corner</label>
+          <input type="range" id="depth" min="0" max="20" value="0" autocomplete="off">
+        </div>
+        <dl class="facts">
+          <div><dt>Damaged codewords</dt><dd id="damaged"></dd></div>
+          <div><dt>Can be repaired</dt><dd id="limit"></dd></div>
+          <div><dt>Built-in reader</dt><dd id="scan" aria-live="polite"></dd></div>
+        </dl>
+        <p class="note" id="hint"></p>
+        <button type="button" class="quiet" id="mend">Mend</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="steps" id="steps" aria-labelledby="steps-title">
+    <h2 id="steps-title">Steps</h2>
+    <ol class="grid">
+      <li>
+        <h3>1. Data codewords</h3>
+        <p class="note">Mode, length and text, then padding to fill the symbol. Padding is grey.</p>
+        <p class="codewords" id="data"></p>
+      </li>
+      <li>
+        <h3>2. Parity codewords</h3>
+        <p class="note">The Reed–Solomon remainder, used to repair damage.</p>
+        <p class="codewords" id="parity"></p>
+      </li>
+      <li>
+        <h3>3. Mask scores</h3>
+        <p class="note">All eight masks are tried. The lowest penalty wins.</p>
+        <ol class="scores" id="scores"></ol>
+      </li>
+      <li>
+        <h3>4. Parity circuit</h3>
+        <p class="note">A shift register made only of XOR gates repeats step 2.</p>
+        <dl class="facts">
+          <div><dt>2-input XOR gates</dt><dd id="xor-count"></dd></div>
+          <div><dt>Register bits</dt><dd id="reg-bits"></dd></div>
+          <div><dt>Compared with step 2</dt><dd id="match"></dd></div>
+        </dl>
+      </li>
+    </ol>
+  </section>
+
+  <details>
+    <summary>Self-test</summary>
+    <div class="run">
+      <button type="button" class="quiet" id="run">Run self-test</button>
+      <p class="note" id="summary" aria-live="polite">The last two tests download the jsQR decoder. The rest work offline.</p>
+    </div>
+    <ul class="results" id="results"></ul>
+  </details>
+</main>
+
+<script>
+'use strict';
+
+/* ===== spec ===== */
+
+// Codeword counts from ISO/IEC 18004. Every entry here is a single Reed-Solomon block.
+const SPEC = {
+  1: { L: { data: 19, ec: 7 }, M: { data: 16, ec: 10 } },
+  2: { L: { data: 34, ec: 10 }, M: { data: 28, ec: 16 } },
+  3: { L: { data: 55, ec: 15 }, M: { data: 44, ec: 26 } },
+};
+const REMAINDER_BITS = { 1: 0, 2: 7, 3: 7 };
+const ALIGNMENT_CENTRE = { 1: null, 2: 18, 3: 22 }; // same row and column
+const LEVEL_BITS = { L: 0b01, M: 0b00 };
+const QUIET_ZONE = 4;
+
+const versions = Object.keys(SPEC).map(Number);
+const sizeOf = version => 4 * version + 17;
+// The 4-bit mode and 8-bit count cost 12 bits, so two codewords are never available for text.
+const maxBytes = (version, level) => SPEC[version][level].data - 2;
+
+/* ===== gf ===== */
+
+// GF(256) with x^8 + x^4 + x^3 + x^2 + 1 (0x11D) and generator element alpha = 2.
+const EXP = new Uint8Array(510); // two periods, so LOG[a] + LOG[b] needs no modulo
+const LOG = new Uint8Array(256);
+for (let i = 0, x = 1; i < 255; i++) {
+  EXP[i] = EXP[i + 255] = x;
+  LOG[x] = i;
+  x = (x << 1) ^ (x & 0x80 ? 0x11d : 0);
+}
+const mul = (a, b) => (a && b ? EXP[LOG[a] + LOG[b]] : 0);
+
+/* ===== rs ===== */
+
+// g(x) = (x - a^0)(x - a^1)...(x - a^(n-1)), highest power first, so g[0] is always 1.
+function generator(n) {
+  let g = Uint8Array.of(1);
+  for (let i = 0; i < n; i++) {
+    const next = new Uint8Array(g.length + 1);
+    g.forEach((coefficient, k) => {
+      next[k] ^= coefficient;
+      next[k + 1] ^= mul(coefficient, EXP[i]);
+    });
+    g = next;
+  }
+  return g;
+}
+
+// Parity = remainder of d(x) * x^n divided by g(x), by polynomial long division.
+function rsEncode(data, n) {
+  const g = generator(n);
+  const work = new Uint8Array(data.length + n);
+  work.set(data);
+  for (let i = 0; i < data.length; i++) {
+    const factor = work[i];
+    for (let k = 0; k <= n; k++) work[i + k] ^= mul(g[k], factor);
+  }
+  return work.slice(data.length);
+}
+
+// A reader spends two parity codewords per wrong codeword: one to find it, one to fix it.
+// ISO/IEC 18004 lets readers stop one short of this in 1-L, 1-M and 2-L, to avoid wrong repairs.
+const repairLimit = n => n >> 1;
+
+/* ===== encode ===== */
+
+// The standard's default for byte mode is ISO 8859-1. We send UTF-8 without an ECI marker,
+// so readers have to detect it; common decoders do.
+const toUtf8 = text => new TextEncoder().encode(text);
+
+function chooseVersion(byteCount, level) {
+  if (byteCount === 0) throw new RangeError('Enter some text to encode.');
+  const version = versions.find(v => byteCount <= maxBytes(v, level));
+  if (!version) {
+    const limit = maxBytes(versions.at(-1), level);
+    throw new RangeError(`This text is ${byteCount} bytes. Level ${level} holds ${limit}.`);
+  }
+  return version;
+}
+
+// Byte-mode bit stream: mode, count, data, terminator, padding. All fields are MSB first.
+function encodeData(bytes, version, level) {
+  const capacity = 8 * SPEC[version][level].data;
+  const bits = [];
+  const push = (value, length) => {
+    for (let i = length - 1; i >= 0; i--) bits.push((value >> i) & 1);
+  };
+  push(0b0100, 4);       // byte mode indicator
+  push(bytes.length, 8); // the count is 8 bits wide in versions 1 to 9
+  bytes.forEach(byte => push(byte, 8));
+  push(0, Math.min(4, capacity - bits.length)); // terminator, at most 4 bits
+  push(0, -bits.length & 7); // byte boundary: no bits needed in byte mode, as 4 + 8 + 8n + 4 is whole bytes
+  for (let pad = 0xec; bits.length < capacity; pad ^= 0xec ^ 0x11) push(pad, 8);
+
+  const codewords = new Uint8Array(capacity / 8);
+  bits.forEach((bit, i) => { codewords[i >> 3] |= bit << (7 - (i & 7)); });
+  return codewords;
+}
+
+/* ===== matrix ===== */
+
+// Everything except data: draws the fixed patterns and reserves the format areas.
+function functionPatterns(version) {
+  const size = sizeOf(version);
+  const modules = Array.from({ length: size }, () => Array(size).fill(0));
+  const reserved = Array.from({ length: size }, () => Array(size).fill(false));
+  const set = (row, col, dark) => {
+    if (row < 0 || col < 0 || row >= size || col >= size) return;
+    modules[row][col] = dark ? 1 : 0;
+    reserved[row][col] = true;
+  };
+  // Concentric square rings around a centre; darkRing says which distances are dark.
+  const rings = (row, col, radius, darkRing) => {
+    for (let dr = -radius; dr <= radius; dr++) {
+      for (let dc = -radius; dc <= radius; dc++) {
+        set(row + dr, col + dc, darkRing(Math.max(Math.abs(dr), Math.abs(dc))));
+      }
+    }
+  };
+
+  for (let i = 0; i < size; i++) { // timing: alternating, dark on even positions
+    set(6, i, i % 2 === 0);
+    set(i, 6, i % 2 === 0);
+  }
+  // Finder: ring 2 is light and ring 4 is the light separator (clipped at the edges).
+  for (const [row, col] of [[3, 3], [3, size - 4], [size - 4, 3]]) {
+    rings(row, col, 4, ring => ring !== 2 && ring !== 4);
+  }
+  const centre = ALIGNMENT_CENTRE[version];
+  if (centre) rings(centre, centre, 2, ring => ring !== 1);
+
+  for (const [row, col] of formatPositions(size).flat()) set(row, col, 0);
+  set(4 * version + 9, 8, 1); // the dark module is always dark and is not format data
+  return { modules, reserved };
+}
+
+// Data modules in placement order, as [row, col]: column pairs from the right, alternating
+// up and down, right module first. Bit i of the codeword stream belongs in entry i.
+function dataPath(reserved) {
+  const size = reserved.length;
+  const path = [];
+  let up = true;
+  for (let right = size - 1; right > 0; right -= 2) {
+    if (right === 6) right = 5; // the vertical timing column belongs to no pair
+    for (let step = 0; step < size; step++) {
+      const row = up ? size - 1 - step : step;
+      for (const col of [right, right - 1]) {
+        if (!reserved[row][col]) path.push([row, col]);
+      }
+    }
+    up = !up;
+  }
+  return path;
+}
+
+function placeData(modules, reserved, codewords) {
+  dataPath(reserved).forEach(([row, col], i) => {
+    // Past the last codeword come the remainder bits, which are 0.
+    modules[row][col] = (codewords[i >> 3] >> (7 - (i & 7))) & 1;
+  });
+}
+
+/* ===== format ===== */
+
+// 5 data bits (level, mask) + 10 BCH bits, XORed so that the result is never all zero.
+function formatBits(level, mask) {
+  const data = (LEVEL_BITS[level] << 3) | mask;
+  let remainder = data << 10;
+  for (let i = 14; i >= 10; i--) {
+    if ((remainder >> i) & 1) remainder ^= 0b10100110111 << (i - 10);
+  }
+  return ((data << 10) | remainder) ^ 0b101010000010010;
+}
+
+// Both copies as [row, col] lists, most significant bit first (ISO/IEC 18004).
+function formatPositions(size) {
+  const count = n => [...Array(n).keys()];
+  return [
+    [ // around the top-left finder, stepping over the timing patterns at index 6
+      ...[0, 1, 2, 3, 4, 5, 7, 8].map(col => [8, col]),
+      ...[7, 5, 4, 3, 2, 1, 0].map(row => [row, 8]),
+    ],
+    [ // up beside the bottom-left finder, then rightwards below the top-right finder
+      ...count(7).map(i => [size - 1 - i, 8]),
+      ...count(8).map(i => [8, size - 8 + i]),
+    ],
+  ];
+}
+
+function writeFormat(modules, level, mask) {
+  const bits = formatBits(level, mask);
+  for (const copy of formatPositions(modules.length)) {
+    copy.forEach(([row, col], i) => { modules[row][col] = (bits >> (14 - i)) & 1; });
+  }
+}
+
+/* ===== mask ===== */
+
+// Mask conditions from ISO/IEC 18004: i = row, j = column, invert the module when true.
+const MASKS = [
+  (i, j) => (i + j) % 2 === 0,
+  (i, j) => i % 2 === 0,
+  (i, j) => j % 3 === 0,
+  (i, j) => (i + j) % 3 === 0,
+  (i, j) => (Math.floor(i / 2) + Math.floor(j / 3)) % 2 === 0,
+  (i, j) => (i * j) % 2 + (i * j) % 3 === 0,
+  (i, j) => ((i * j) % 2 + (i * j) % 3) % 2 === 0,
+  (i, j) => ((i + j) % 2 + (i * j) % 3) % 2 === 0,
+];
+
+const applyMask = (modules, reserved, mask) => modules.map((line, i) =>
+  line.map((bit, j) => (!reserved[i][j] && MASKS[mask](i, j) ? bit ^ 1 : bit)));
+
+// Penalty score of a finished matrix, format bits included. The quiet zone is not scored:
+// encoders differ on that, which can change the mask chosen but never the readability.
+function penalty(modules) {
+  const size = modules.length;
+  const columns = modules.map((_, c) => modules.map(row => row[c]));
+  let score = 0;
+  for (const line of [...modules, ...columns].map(cells => cells.join(''))) {
+    // Rule 1: a run of 5 costs 3, and each further module costs 1.
+    for (const [run] of line.matchAll(/0{5,}|1{5,}/g)) score += run.length - 2;
+    // Rule 3: 1:1:3:1:1 with four light modules after or before it costs 40.
+    for (let i = 0; i + 11 <= size; i++) {
+      const window = line.slice(i, i + 11);
+      if (window === '10111010000' || window === '00001011101') score += 40;
+    }
+  }
+  // Rule 2: every 2x2 block of one colour costs 3; overlapping blocks all count.
+  for (let r = 0; r + 1 < size; r++) {
+    for (let c = 0; c + 1 < size; c++) {
+      const sum = modules[r][c] + modules[r][c + 1] + modules[r + 1][c] + modules[r + 1][c + 1];
+      if (sum === 0 || sum === 4) score += 3;
+    }
+  }
+  // Rule 4: 10 for each full 5% between the dark share and 50%, in integer arithmetic.
+  const total = size * size;
+  const dark = modules.flat().reduce((sum, bit) => sum + bit, 0);
+  return score + 10 * Math.floor(Math.abs(20 * dark - 10 * total) / total);
+}
+
+/* ===== circuit ===== */
+
+// Multiplying by a constant g is linear over GF(2), so it is an 8x8 bit matrix:
+// column k is g * x^k, and matrix[i][k] = 1 wires input bit k into output bit i.
+function multiplierMatrix(g) {
+  const columns = Array.from({ length: 8 }, (_, k) => mul(g, 1 << k));
+  return Array.from({ length: 8 }, (_, i) => columns.map(column => (column >> i) & 1));
+}
+
+// Bit-level shift register: one data byte per clock, XOR gates only, no mul() while it runs.
+// registers[0] holds the highest power of x; index b within a register is the bit of weight 2^b.
+function simulateCircuit(data, n) {
+  const matrices = Array.from(generator(n).slice(1), multiplierMatrix);
+  let gates = 0;
+  const xor = (a, b) => { gates++; return a ^ b; };
+
+  let registers = Array.from({ length: n }, () => Array(8).fill(0));
+  for (const byte of data) {
+    gates = 0; // the same gates are reused on every clock, so count a single clock
+    const feedback = registers[0].map((bit, b) => xor(bit, (byte >> b) & 1));
+    registers = matrices.map((matrix, stage) => matrix.map((row, b) => {
+      // A row is never empty: every generator coefficient is nonzero, so its matrix is invertible.
+      const product = feedback.filter((_, k) => row[k]).reduce((x, y) => xor(x, y));
+      return stage === n - 1 ? product : xor(registers[stage + 1][b], product);
+    }));
+  }
+  const parity = Uint8Array.from(registers, bits => bits.reduce((sum, bit, b) => sum | (bit << b), 0));
+  return { parity, xorCount: gates, regBits: 8 * n };
+}
+
+/* ===== generate ===== */
+
+const sameBytes = (a, b) => a.length === b.length && a.every((byte, i) => byte === b[i]);
+
+function generate(text, level, options = {}) {
+  if (!['L', 'M'].includes(level)) throw new RangeError('Level must be L or M.');
+  if (options.mask !== undefined && ![...MASKS.keys()].includes(options.mask)) {
+    throw new RangeError('Mask must be a whole number from 0 to 7.');
+  }
+  const bytes = toUtf8(text);
+  const version = chooseVersion(bytes.length, level);
+  const dataCW = encodeData(bytes, version, level);
+  const nEC = SPEC[version][level].ec;
+  const parityCW = rsEncode(dataCW, nEC);
+  const finalCW = Uint8Array.of(...dataCW, ...parityCW); // one block, so no interleaving
+
+  const { modules: unmasked, reserved } = functionPatterns(version);
+  placeData(unmasked, reserved, finalCW);
+  const candidates = MASKS.map((_, mask) => {
+    const modules = applyMask(unmasked, reserved, mask);
+    writeFormat(modules, level, mask); // the format bits differ per mask and are scored too
+    return modules;
+  });
+  const maskScores = candidates.map(penalty);
+  const maskChosen = options.mask ?? maskScores.indexOf(Math.min(...maskScores)); // ties: lowest id
+
+  const circuit = simulateCircuit(dataCW, nEC);
+  circuit.match = sameBytes(circuit.parity, parityCW);
+
+  return {
+    version, level, size: sizeOf(version), dataCW, parityCW, finalCW,
+    maskScores, maskChosen, modules: candidates[maskChosen], reserved, circuit,
+  };
+}
+
+/* ===== tests ===== */
+
+const toHex = bytes => Array.from(bytes, byte => byte.toString(16).toUpperCase().padStart(2, '0')).join(' ');
+const check = (condition, message) => { if (!condition) throw new Error(message); };
+const checkBytes = (actual, expected, label) =>
+  check(sameBytes(actual, expected), `${label}: got ${toHex(actual)}, expected ${toHex(expected)}`);
+const fromHex = text => Uint8Array.from(text.split(' '), pair => parseInt(pair, 16));
+const configurations = versions.flatMap(version => ['L', 'M'].map(level =>
+  ({ version, level, ...SPEC[version][level] })));
+
+// Small seeded generator (mulberry32), so that a failure can be reproduced.
+function seededBytes(seed) {
+  return length => Uint8Array.from({ length }, () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return (t ^ (t >>> 14)) & 0xff;
+  });
+}
+
+// Published format strings, masks 0 to 7, typed in rather than computed.
+const FORMAT_TABLE = {
+  L: ['111011111000100', '111001011110011', '111110110101010', '111100010011101',
+    '110011000101111', '110001100011000', '110110001000001', '110100101110110'],
+  M: ['101010000010010', '101000100100101', '101111001111100', '101101101001011',
+    '100010111111001', '100000011001110', '100111110010111', '100101010100000'],
+};
+
+function testField() {
+  const slowMul = (a, b) => { // shift and add, without the log tables
+    let product = 0;
+    for (; b; b >>= 1, a = (a << 1) ^ (a & 0x80 ? 0x11d : 0)) if (b & 1) product ^= a;
+    return product;
+  };
+  for (let a = 0; a < 256; a++) {
+    for (let b = 0; b < 256; b++) check(mul(a, b) === slowMul(a, b), `${a} * ${b}`);
+    if (a) check(mul(a, EXP[255 - LOG[a]]) === 1, `inverse of ${a}`);
+  }
+  check(new Set(EXP.slice(0, 255)).size === 255, 'powers of alpha repeat too early');
+  return '65,536 products and 255 inverses';
+}
+
+function testReedSolomon() {
+  checkBytes(rsEncode(Uint8Array.of(32, 91, 11, 120, 209, 114, 220, 77, 67, 64, 236, 17, 236, 17, 236, 17), 10),
+    Uint8Array.of(196, 35, 39, 119, 235, 215, 231, 226, 93, 23), 'sanity vector');
+  // A valid codeword is divisible by g(x), so it is zero at every root alpha^i.
+  for (const { data, ec } of configurations) {
+    const message = seededBytes(ec)(data);
+    const codeword = [...message, ...rsEncode(message, ec)];
+    for (let i = 0; i < ec; i++) {
+      check(codeword.reduce((sum, byte) => mul(sum, EXP[i]) ^ byte, 0) === 0, `root ${i} of ${ec}`);
+    }
+  }
+  return 'Sanity vector, and zero syndromes for 6 configurations';
+}
+
+function testEncodeData() {
+  const cases = [
+    ['A', 1, 'M', '40 14 10 EC 11 EC 11 EC 11 EC 11 EC 11 EC 11 EC'],
+    ["'Twas brillig", 1, 'M', '40 D2 75 47 76 17 32 06 27 26 96 C6 C6 96 70 EC'],
+    ['\u00e9', 1, 'L', '40 2C 3A 90 EC 11 EC 11 EC 11 EC 11 EC 11 EC 11 EC 11 EC'], // UTF-8 C3 A9
+    ['a'.repeat(17), 1, 'L', '41 16 16 16 16 16 16 16 16 16 16 16 16 16 16 16 16 16 10'], // full
+  ];
+  for (const [text, version, level, expected] of cases) {
+    checkBytes(encodeData(toUtf8(text), version, level), fromHex(expected), text);
+  }
+  return `${cases.length} known byte streams, one filled to capacity`;
+}
+
+// Decoders tolerate small faults here (a light dark module still reads), so compare exactly.
+function testFixedPatterns() {
+  const reservedCount = { 1: 233, 2: 266, 3: 274 };
+  for (const { version, data, ec } of configurations) {
+    const { modules, reserved } = functionPatterns(version);
+    const size = modules.length;
+    const patch = (row, col, n) => modules.slice(row, row + n).map(line => line.slice(col, col + n).join('')).join(' ');
+    for (const [row, col] of [[0, 0], [0, size - 7], [size - 7, 0]]) {
+      check(patch(row, col, 7) === '1111111 1000001 1011101 1011101 1011101 1000001 1111111', `finder, version ${version}`);
+    }
+    if (version > 1) {
+      check(patch(size - 9, size - 9, 5) === '11111 10001 10101 10001 11111', `alignment, version ${version}`);
+    }
+    check(modules[4 * version + 9][8] === 1, `dark module, version ${version}`);
+    const used = reserved.flat().filter(Boolean).length;
+    check(used === reservedCount[version], `version ${version} reserves ${used}`);
+    check(size ** 2 - used === 8 * (data + ec) + REMAINDER_BITS[version], `version ${version} free modules`);
+  }
+  return 'Reserved 233, 266, 274; free 208, 359, 567';
+}
+
+function testFormat() {
+  let copies = 0;
+  for (const { version, level } of configurations) {
+    FORMAT_TABLE[level].forEach((expected, mask) => {
+      const bits = formatBits(level, mask).toString(2).padStart(15, '0');
+      check(bits === expected, `${level}${mask}: ${bits}`);
+      const { modules } = generate('x'.repeat(maxBytes(version, level)), level, { mask });
+      for (const copy of formatPositions(modules.length)) {
+        check(copy.map(([row, col]) => modules[row][col]).join('') === expected, `${version}-${level}, mask ${mask}`);
+        copies++;
+      }
+    });
+  }
+  return `16 published values, ${copies} copies read back from symbols`;
+}
+
+function testPenalty() {
+  const grid = cell => Array.from({ length: 21 }, (_, r) => Array.from({ length: 21 }, (_, c) => cell(r, c)));
+  // All light: 42 lines of 21 cost 19 each, 400 blocks cost 3 each, 50% off balance costs 100.
+  check(penalty(grid(() => 0)) === 42 * 19 + 400 * 3 + 100, 'all light');
+  check(penalty(grid((r, c) => (r + c + 1) % 2)) === 0, 'checkerboard');
+  const { maskScores, maskChosen } = generate('Penalty', 'L');
+  check(maskScores.every((score, id) => id < maskChosen ? score > maskScores[maskChosen]
+    : score >= maskScores[maskChosen]), 'lowest score, then lowest id');
+  return 'Two grids scored by hand, and the lowest score wins';
+}
+
+function testLimits() {
+  const steps = { L: [[17, 1], [18, 2], [32, 2], [33, 3], [53, 3]], M: [[14, 1], [15, 2], [26, 2], [27, 3], [42, 3]] };
+  for (const level of ['L', 'M']) {
+    for (const [length, version] of steps[level]) {
+      check(generate('a'.repeat(length), level).version === version, `${length} bytes at ${level}`);
+    }
+  }
+  const rejected = [['', 'L'], ['', 'M'], ['a'.repeat(54), 'L'], ['a'.repeat(43), 'M'], ['\u00e9'.repeat(27), 'L'],
+    ['a', 'Q'], ['a', 'L', { mask: 8 }]];
+  for (const args of rejected) {
+    let error = null;
+    try { generate(...args); } catch (caught) { error = caught; }
+    check(error instanceof RangeError, `accepted ${JSON.stringify(args)}`);
+  }
+  return `10 version boundaries, ${rejected.length} RangeErrors`;
+}
+
+function testCircuit(n) {
+  let vectors = 0;
+  const random = seededBytes(n);
+  for (const { data: length } of configurations.filter(({ ec }) => ec === n)) {
+    const compare = data => {
+      check(sameBytes(simulateCircuit(data, n).parity, rsEncode(data, n)), `data ${toHex(data)}`);
+      vectors++;
+    };
+    compare(new Uint8Array(length));
+    compare(new Uint8Array(length).fill(0xff));
+    // Both sides are linear, so agreeing on every single-bit input means agreeing on all inputs.
+    for (let bit = 0; bit < 8 * length; bit++) {
+      const data = new Uint8Array(length);
+      data[bit >> 3] = 0x80 >> (bit & 7);
+      compare(data);
+    }
+    for (let i = 0; i < 200; i++) compare(random(length));
+  }
+  // Gate count from the matrices: input adder, product rows, and adders between stages.
+  const ones = Array.from(generator(n).slice(1), multiplierMatrix).flat(2).reduce((sum, bit) => sum + bit, 0);
+  const { xorCount, regBits } = simulateCircuit(Uint8Array.of(1), n);
+  check(xorCount === 8 + (ones - 8 * n) + 8 * (n - 1), `gate count ${xorCount}`);
+  return `${vectors.toLocaleString('en')} vectors; ${xorCount.toLocaleString('en')} XORs, ${regBits} register bits`;
+}
+
+const PANGRAM = 'The quick brown fox jumps over the lazy dog, 0123456789!';
+const DECODE_INPUTS = [
+  ...configurations.map(({ version, level }) => [PANGRAM.slice(0, maxBytes(version, level)), level]),
+  ['A', 'L'], ['A', 'M'], ['7', 'L'], ['0123456789', 'L'], ['31415926535897932384626433', 'M'],
+  ['Hello, world!', 'L'], ['Hello, world!', 'M'], ['UPPER CASE ONLY', 'L'], ['https://example.com/hello', 'M'],
+  ['mailto:someone@example.com?subject=Hi', 'L'], ['~!@#$%^&*()_+-={}|[]:;<>?,./', 'L'], ['"\'`\\', 'M'],
+  ['   three spaces   ', 'L'], ['line one\nline two', 'M'], ['0'.repeat(53), 'L'], ['\u007f\u0001\t', 'M'],
+  ['Gr\u00fc\u00dfe, Zo\u00eb', 'L'], ['\u0928\u092e\u0938\u094d\u0924\u0947', 'M'],
+  ['\u65e5\u672c\u8a9e\u30c6\u30b9\u30c8', 'L'], ['\u{1f642} caf\u00e9', 'M'],
+];
+
+// Black on white, 4-module quiet zone, 8x8 pixels per module.
+function toRgba(modules, scale = 8) {
+  const width = (modules.length + 2 * QUIET_ZONE) * scale;
+  const pixels = new Uint8ClampedArray(width * width * 4).fill(255);
+  for (let y = 0; y < width; y++) {
+    for (let x = 0; x < width; x++) {
+      const row = Math.floor(y / scale) - QUIET_ZONE;
+      const col = Math.floor(x / scale) - QUIET_ZONE;
+      if (modules[row]?.[col]) pixels.fill(0, 4 * (y * width + x), 4 * (y * width + x) + 3);
+    }
+  }
+  return { pixels, width };
+}
+
+function testDecoder(decode) {
+  for (const [text, level] of DECODE_INPUTS) {
+    const { modules, version } = generate(text, level);
+    const { pixels, width } = toRgba(modules);
+    const result = decode(pixels, width, width);
+    check(result?.data === text && result.version === version, `${JSON.stringify(text)} read as ${result?.data}`);
+  }
+  return `${DECODE_INPUTS.length} symbols read back exactly`;
+}
+
+// Error correction: with exactly the limit of wrong codewords a symbol must still read,
+// and with one more it must not.
+function testRepair(decode) {
+  const random = seededBytes(18004);
+  let symbols = 0;
+  for (const { version, level, ec } of configurations) {
+    const text = PANGRAM.slice(0, maxBytes(version, level));
+    const { modules, reserved, finalCW } = generate(text, level);
+    const path = dataPath(reserved);
+    for (const wrong of [repairLimit(ec), repairLimit(ec) + 1]) {
+      for (let trial = 0; trial < 5; trial++) {
+        const damaged = modules.map(line => [...line]);
+        const order = [...random(finalCW.length)].map((key, id) => [key, id]).sort((a, b) => a[0] - b[0]);
+        for (const [, id] of order.slice(0, wrong)) {
+          const flips = random(1)[0] | 1; // never zero, so the codeword really is wrong
+          path.slice(8 * id, 8 * id + 8).forEach(([row, col], bit) => { damaged[row][col] ^= (flips >> bit) & 1; });
+        }
+        const { pixels, width } = toRgba(damaged);
+        const read = decode(pixels, width, width)?.data === text;
+        check(read === (wrong <= repairLimit(ec)), `${version}-${level} with ${wrong} wrong codewords: read = ${read}`);
+        symbols++;
+      }
+    }
+  }
+  return `${symbols} damaged symbols: all read at the limit, none one past it`;
+}
+
+const TESTS = [
+  ['GF(256) identities', testField],
+  ['Reed–Solomon parity', testReedSolomon],
+  ['Data codewords', testEncodeData],
+  ['Fixed patterns and module counts', testFixedPatterns],
+  ['Format bits', testFormat],
+  ['Penalty and mask choice', testPenalty],
+  ['Version choice and limits', testLimits],
+  ...[7, 10, 15, 16, 26].map(n => [`Circuit parity, ${n} codewords`, () => testCircuit(n)]),
+];
+
+const DECODER_TESTS = [ // these need jsQR
+  ['Independent decode', testDecoder],
+  ['Repair of damaged symbols', testRepair],
+];
+
+function runTest([name, test]) {
+  try {
+    return { name, status: 'pass', detail: test() };
+  } catch (error) {
+    return { name, status: 'fail', detail: error.message };
+  }
+}
+
+/* ===== ui ===== */
+
+const $ = id => document.getElementById(id);
+
+// [dark, light] pairs. Data stays black on white so the fixed patterns stand out.
+const REGIONS = {
+  finder: { label: 'Finder', colours: ['#1d6b4f', '#cfe5da'] },
+  timing: { label: 'Timing', colours: ['#a84e0b', '#f8dfc6'] },
+  alignment: { label: 'Alignment', colours: ['#6a3fa0', '#e4d9f3'] },
+  format: { label: 'Format and dark module', colours: ['#1f5fa8', '#cfe0f5'] },
+  data: { label: 'Data', colours: ['#000', '#fff'] },
+};
+
+// reserved[][] only says "not data"; the position says which fixed pattern it is.
+function regionOf({ size, reserved }, row, col) {
+  if (!reserved[row][col]) return 'data';
+  const top = row < 8, left = col < 8, bottom = row >= size - 8, right = col >= size - 8;
+  if ((top && left) || (top && right) || (bottom && left)) return 'finder';
+  if (row === 6 || col === 6) return 'timing';
+  if (row === 8 || col === 8) return 'format';
+  return 'alignment';
+}
+
+function draw(canvas, trace, moduleSize, coloured) {
+  canvas.width = canvas.height = (trace.size + 2 * QUIET_ZONE) * moduleSize;
+  const context = canvas.getContext('2d');
+  context.fillStyle = '#fff';
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  trace.modules.forEach((line, row) => line.forEach((bit, col) => {
+    const [dark, light] = REGIONS[coloured ? regionOf(trace, row, col) : 'data'].colours;
+    context.fillStyle = bit ? dark : light;
+    context.fillRect((col + QUIET_ZONE) * moduleSize, (row + QUIET_ZONE) * moduleSize, moduleSize, moduleSize);
+  }));
+}
+
+let current = null; // the trace on screen, or null while the input is invalid
+
+// Whole device pixels per module, so edges stay sharp at any devicePixelRatio.
+function fitToFrame(canvas, frame, drawAt) {
+  const ratio = window.devicePixelRatio || 1;
+  const available = frame.clientWidth * ratio;
+  drawAt(canvas, Math.max(1, Math.floor(available / (current.size + 2 * QUIET_ZONE))));
+  canvas.style.width = canvas.style.height = `${canvas.width / ratio}px`;
+}
+
+function drawSymbol() {
+  if (!current) return;
+  fitToFrame($('canvas'), $('frame'), (canvas, moduleSize) => draw(canvas, current, moduleSize, $('colour').checked));
+  fitToFrame($('torn'), $('torn-frame'), drawTorn);
+}
+
+function showTrace({ version, level, size, dataCW, parityCW, maskScores, maskChosen, circuit }) {
+  // The byte count sits after the 4-bit mode, across the first two codewords.
+  const byteCount = ((dataCW[0] & 15) << 4) | (dataCW[1] >> 4);
+  const used = byteCount + 2;
+
+  $('fact-version').textContent = `${version}-${level}`;
+  $('fact-size').textContent = `${size} × ${size}`;
+  $('fact-bytes').textContent = `${byteCount} of ${dataCW.length - 2}`;
+  $('fact-mask').textContent = maskChosen;
+  $('canvas').setAttribute('aria-label', `QR code, version ${version}-${level}, ${size} by ${size} modules`);
+
+  const padding = document.createElement('span');
+  padding.textContent = toHex(dataCW.slice(used));
+  $('data').replaceChildren(`${toHex(dataCW.slice(0, used))} `, padding);
+  $('parity').textContent = toHex(parityCW);
+
+  const highest = Math.max(...maskScores);
+  $('scores').replaceChildren(...maskScores.map((score, id) => {
+    const item = document.createElement('li');
+    item.className = id === maskChosen ? 'chosen' : '';
+    item.innerHTML = `${score}<i style="height:${Math.round(96 * score / highest)}px"></i>
+      <b><span class="sr-only">for mask </span>${id}${id === maskChosen ? '<span class="sr-only">, chosen</span>' : ''}</b>`;
+    return item;
+  }));
+
+  $('xor-count').textContent = circuit.xorCount.toLocaleString('en');
+  $('reg-bits').textContent = circuit.regBits;
+  $('match').textContent = circuit.match ? 'Match' : 'Mismatch';
+  $('match').className = circuit.match ? 'match' : 'mismatch';
+}
+
+function update() {
+  let message = '';
+  try {
+    current = generate($('text').value, document.querySelector('[name=level]:checked').value);
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error;
+    current = null;
+    message = error.message;
+  }
+  const valid = current !== null;
+  $('error').textContent = message;
+  $('text').setAttribute('aria-invalid', String(!valid));
+  $('canvas').hidden = $('steps').hidden = $('tear').hidden = !valid;
+  $('placeholder').hidden = valid;
+  $('download').disabled = !valid;
+  if (valid) {
+    strokes.clear(); // the old tears belong to the old symbol
+    showTrace(current);
+    drawSymbol();
+    showDamage();
+  } else {
+    for (const id of ['version', 'size', 'bytes', 'mask']) $(`fact-${id}`).textContent = '–';
+  }
+}
+
+function toggleColour() {
+  $('legend').hidden = !$('colour').checked;
+  drawSymbol();
+}
+
+// Always plain black on white, whatever the screen shows, so that the file scans reliably.
+function download() {
+  const { version, level } = current;
+  const canvas = document.createElement('canvas');
+  draw(canvas, current, 16, false);
+  canvas.toBlob(blob => {
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = `qr-${version}-${level}.png`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  });
+}
+
+const TORN_COLOUR = '#ecede8'; // pale, so a reader takes missing paper for light modules
+const strokes = new Set();     // cells torn by dragging, as "row,col"; the quiet zone counts too
+
+// The slider tears a ragged diagonal piece off the bottom right corner, quiet zone included.
+function isTorn(row, col) {
+  const depth = Number($('depth').value);
+  const fromCorner = 2 * (current.size + QUIET_ZONE - 1) - row - col;
+  const ragged = [0, 1, 0, -1, 1, 0, -1][(row - col + 70) % 7];
+  return strokes.has(`${row},${col}`) || (depth > 0 && fromCorner < depth + 2 * QUIET_ZONE + ragged);
+}
+
+function tornCells() {
+  const cells = [];
+  for (let row = -QUIET_ZONE; row < current.size + QUIET_ZONE; row++) {
+    for (let col = -QUIET_ZONE; col < current.size + QUIET_ZONE; col++) if (isTorn(row, col)) cells.push([row, col]);
+  }
+  return cells;
+}
+
+function drawTorn(canvas, moduleSize) {
+  draw(canvas, current, moduleSize, false);
+  const context = canvas.getContext('2d');
+  context.fillStyle = TORN_COLOUR;
+  for (const [row, col] of tornCells()) {
+    context.fillRect((col + QUIET_ZONE) * moduleSize, (row + QUIET_ZONE) * moduleSize, moduleSize, moduleSize);
+  }
+}
+
+// A torn module reads as light, so a codeword is damaged only where a dark module is missing.
+function countDamaged({ modules, reserved, finalCW }) {
+  const bits = dataPath(reserved).slice(0, 8 * finalCW.length);
+  return new Set(bits.flatMap(([row, col], i) => (modules[row][col] && isTorn(row, col) ? [i >> 3] : []))).size;
+}
+
+let scanTimer = 0;
+
+function showDamage() {
+  const damaged = countDamaged(current);
+  const limit = repairLimit(current.parityCW.length);
+  $('damaged').textContent = `${damaged} of ${current.finalCW.length}`;
+  $('damaged').className = damaged > limit ? 'mismatch' : '';
+  $('limit').textContent = `Up to ${limit}`;
+  clearTimeout(scanTimer);
+  if (tornCells().length) scanTimer = setTimeout(scanTorn, 100); // wait for a pause in the dragging
+  else showScan('', 'Not torn yet', 'Keep the three large corner squares. Readers need them, and error correction does not cover them.');
+}
+
+function showScan(className, result, hint) {
+  $('scan').className = className;
+  $('scan').textContent = result;
+  $('hint').textContent = hint;
+}
+
+async function scanTorn() {
+  const decode = await loadDecoder().catch(() => null);
+  if (!current) return; // the text became invalid while the decoder was loading
+  if (!decode) return showScan('', 'Unavailable offline', 'Scan the torn code with your phone instead.');
+  const canvas = document.createElement('canvas');
+  drawTorn(canvas, 8);
+  const { data, width, height } = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
+  if (decode(data, width, height)?.data === $('text').value) {
+    return showScan('match', 'Reads correctly', countDamaged(current) ? 'Error correction filled in the missing part.'
+      : 'No dark data module is missing, so there is nothing to repair.');
+  }
+  const inside = tornCells().filter(([row, col]) => current.reserved[row]?.[col]);
+  const regions = new Set(inside.map(([row, col]) => regionOf(current, row, col)));
+  let reason = 'The damage could be repaired, but this reader lost track of the grid. A phone may still read it.';
+  if (regions.has('finder')) reason = 'A large corner square is torn. Readers need all three to find the code.';
+  if (countDamaged(current) > repairLimit(current.parityCW.length)) reason = 'More is missing than this code can repair.';
+  showScan('mismatch', 'Cannot read it', reason);
+}
+
+// Dragging tears every cell close to the pointer's path.
+function startTear(event) {
+  const canvas = $('torn');
+  const before = [...strokes];
+  let last = null;
+  const tearTo = ({ clientX, clientY }) => {
+    const box = canvas.getBoundingClientRect();
+    const cell = box.width / (current.size + 2 * QUIET_ZONE);
+    const point = [(clientY - box.top) / cell - QUIET_ZONE - 0.5, (clientX - box.left) / cell - QUIET_ZONE - 0.5];
+    const from = last ?? point;
+    const steps = Math.ceil(2 * Math.hypot(point[0] - from[0], point[1] - from[1])) || 1;
+    for (let i = 1; i <= steps; i++) {
+      const [y, x] = from.map((start, axis) => start + (point[axis] - start) * i / steps);
+      for (let row = Math.floor(y) - 1; row <= y + 2; row++) {
+        for (let col = Math.floor(x) - 1; col <= x + 2; col++) {
+          if (Math.hypot(row - y, col - x) < 1.2) strokes.add(`${row},${col}`);
+        }
+      }
+    }
+    last = point;
+    refreshTear();
+  };
+  const stop = ({ type }) => {
+    canvas.onpointermove = canvas.onpointerup = canvas.onpointercancel = null;
+    if (type !== 'pointercancel') return;
+    strokes.clear(); // the browser took the gesture over to scroll, so undo it
+    before.forEach(cell => strokes.add(cell));
+    refreshTear();
+  };
+  canvas.setPointerCapture(event.pointerId);
+  canvas.onpointermove = tearTo;
+  canvas.onpointerup = canvas.onpointercancel = stop;
+  tearTo(event);
+}
+
+function refreshTear() {
+  fitToFrame($('torn'), $('torn-frame'), drawTorn);
+  showDamage();
+}
+
+function mend() {
+  strokes.clear();
+  $('depth').value = 0;
+  refreshTear();
+}
+
+// Used only by the tear test and the self-test. The integrity hash pins the exact published file.
+function loadDecoder() {
+  return new Promise((resolve, reject) => {
+    if (window.jsQR) return resolve(window.jsQR);
+    const script = document.createElement('script');
+    script.src = 'https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js';
+    script.integrity = 'sha384-b5Ya4Bq3qCyz39m2ISh+4DxjAIljdeFwK/BsXLuj9gugaNwAcj/ia15fxNZL9Nlx';
+    script.crossOrigin = 'anonymous';
+    script.onload = () => resolve(window.jsQR);
+    script.onerror = () => { script.remove(); reject(new Error('offline')); };
+    document.head.append(script);
+    setTimeout(script.onerror, 10000);
+  });
+}
+
+function showResult({ name, status, detail }) {
+  const item = document.createElement('li');
+  item.className = status;
+  for (const [tag, content] of [['b', { pass: 'Pass', fail: 'Fail', skip: 'Skipped' }[status]], ['span', name], ['span', detail]]) {
+    item.append(Object.assign(document.createElement(tag), { textContent: content }));
+  }
+  item.lastChild.className = 'note';
+  $('results').append(item);
+}
+
+async function runSelfTest() {
+  const results = [];
+  const report = result => { results.push(result); showResult(result); };
+  const count = status => results.filter(result => result.status === status).length;
+  $('run').disabled = true;
+  $('results').replaceChildren();
+  $('summary').textContent = 'Running…';
+  for (const test of TESTS) {
+    await new Promise(resolve => setTimeout(resolve)); // let the page repaint between tests
+    report(runTest(test));
+  }
+  const decode = await loadDecoder().catch(() => null);
+  for (const [name, test] of DECODER_TESTS) {
+    await new Promise(resolve => setTimeout(resolve));
+    report(decode ? runTest([name, () => test(decode)])
+      : { name, status: 'skip', detail: 'jsQR could not be loaded, so this check did not run' });
+  }
+  $('summary').textContent = `${count('pass')} passed, ${count('fail')} failed, ${count('skip')} skipped`;
+  $('run').disabled = false;
+}
+
+$('legend').innerHTML = Object.values(REGIONS).map(({ label, colours: [dark, light] }) => `<li><span class="swatch"
+  style="border-color:${dark};background:${light}"></span>${label}</li>`).join('');
+$('controls').addEventListener('input', update);
+$('colour').addEventListener('change', toggleColour);
+$('download').addEventListener('click', download);
+$('depth').addEventListener('input', refreshTear);
+$('torn').addEventListener('pointerdown', startTear);
+$('mend').addEventListener('click', mend);
+$('run').addEventListener('click', runSelfTest);
+window.addEventListener('resize', drawSymbol); // also fires on zoom, which changes devicePixelRatio
+update();
+</script>
+<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a6e7493b2e942867',t:'MTc5ODAyODA2Nw=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a6e7493b2e942867',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
+</html>
